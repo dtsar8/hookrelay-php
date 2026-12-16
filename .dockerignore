@@ -1,0 +1,5 @@
+data/*.sqlite
+data/*.sqlite-*
+.env
+.git
+vendor

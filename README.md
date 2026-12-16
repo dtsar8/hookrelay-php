@@ -1,5 +1,8 @@
 # rusthook-php
 
+[![CI](https://github.com/dtsar8/hookrelay-php/actions/workflows/ci.yml/badge.svg)](https://github.com/dtsar8/hookrelay-php/actions/workflows/ci.yml)
+
+
 > Self-hosted webhook delivery service. One PHP app + Postgres. Retries, DLQ, HMAC signatures, real-time status.
 
 PHP-реализация того же техзадания, что и Rust-вариант: приём событий, fan-out на endpoint'ы,

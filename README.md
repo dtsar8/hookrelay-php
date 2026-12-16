@@ -1,24 +1,20 @@
-# rusthook-php
+# hookrelay-php
 
 [![CI](https://github.com/dtsar8/hookrelay-php/actions/workflows/ci.yml/badge.svg)](https://github.com/dtsar8/hookrelay-php/actions/workflows/ci.yml)
 
+> Self-hosted webhook delivery service. One PHP app + Postgres. Retries, DLQ, HMAC signatures, real-time delivery status.
 
-> Self-hosted webhook delivery service. One PHP app + Postgres. Retries, DLQ, HMAC signatures, real-time status.
+PHP implementation of the same webhook delivery service as the Rust reference: accepts events, fan-out to endpoints, async delivery by a background worker, retry with exponential backoff, DLQ with replay, HMAC signatures, idempotency, SSE status stream, rate limiting and Prometheus metrics. All application code is **~1 600 lines of PHP** and 52 lines of SQL migrations — no external packages required (composer not needed).
 
-PHP-реализация того же техзадания, что и Rust-вариант: приём событий, fan-out на endpoint'ы,
-асинхронная доставка воркером, retry с exponential backoff, DLQ с replay, HMAC-подпись,
-идемпотентность, SSE-статус, rate limiting и Prometheus-метрики. Весь прикладной код —
-**~1 600 строк PHP** и 52 строки SQL-миграций, без единого внешнего пакета (composer не нужен).
-
-| По ТЗ (Rust) | Здесь (PHP) |
+| Rust reference | PHP equivalent |
 |---|---|
-| `tokio` + `axum` Router | `php -S` (dev) / php-fpm + фронт-контроллер `public/index.php`, роутинг в `src/App.php` |
-| `sqlx` (Postgres) | PDO (`pdo_pgsql` в проде, `pdo_sqlite` для локальной разработки/тестов) |
-| `reqwest` | `src/HttpClient.php`: ext-curl, с фолбэком на streams |
-| Worker pool, `FOR UPDATE SKIP LOCKED` | CLI-воркер `worker.php --loop`; на Postgres тот же `FOR UPDATE SKIP LOCKED`, на SQLite — `BEGIN IMMEDIATE`. Масштаб = несколько процессов/контейнеров |
-| SSE / Prometheus | `GET /events/:id/attempts` (SSE) и `GET /metrics` из коробки |
+| `tokio` + `axum` Router | `php -S` (dev) / php-fpm + front controller `public/index.php`, routing in `src/App.php` |
+| `sqlx` (Postgres) | PDO (`pdo_pgsql` in production, `pdo_sqlite` for local dev/tests) |
+| `reqwest` | `src/HttpClient.php`: ext-curl with stream fallback |
+| Worker pool, `FOR UPDATE SKIP LOCKED` | CLI worker `worker.php --loop`; on Postgres same `FOR UPDATE SKIP LOCKED`, on SQLite — `BEGIN IMMEDIATE`. Scale = multiple processes/containers |
+| SSE / Prometheus | `GET /events/:id/attempts` (SSE) and `GET /metrics` built-in |
 
-## Быстрый старт
+## Quick start
 
 ### Docker (Postgres + app + worker)
 
@@ -27,40 +23,38 @@ docker compose up --build
 curl localhost:18080/health   # host port via APP_PORT (default 18080)
 ```
 
+### Local, without Docker (SQLite)
 
-### Локально, без Docker (SQLite)
-
-Требуется PHP >= 8.2 и `pdo_sqlite` (или `pdo_pgsql` + `DB_DSN`/`DATABASE_URL`).
+Requires PHP >= 8.2 and `pdo_sqlite` (or `pdo_pgsql` + `DB_DSN`/`DATABASE_URL`).
 
 ```bash
-php -S localhost:18080 -t public public/index.php   # API, терминал 1
-php worker.php --loop                              # доставка, терминал 2
-php tests/run_tests.php                            # тесты (unit + integration)
+php -S localhost:18080 -t public public/index.php   # API, terminal 1
+php worker.php --loop                               # delivery worker, terminal 2
+php tests/run_tests.php                             # tests (unit + integration)
 ```
 
-> PHP built-in server — только для разработки. В проде: php-fpm/FrankenPHP за nginx,
-> воркер — отдельный процесс, Postgres — обязательно.
+> PHP built-in server is for development only. In production: php-fpm/FrankenPHP behind nginx, worker as a separate process, Postgres required.
 
 ## API
 
-| Метод | Путь | Что делает |
+| Method | Path | Description |
 |---|---|---|
-| `POST` | `/endpoints` | Регистрация webhook URL + secret. `secret` возвращается **один раз** при создании (дальше везде маскируется), если не передан — сгенерируется |
-| `GET` | `/endpoints`, `/endpoints/:id` | Список/один endpoint (без секрета) |
-| `DELETE` | `/endpoints/:id` | Деактивация |
-| `POST` | `/events` | Принять событие → fan-out по endpoint'ам → attempts в `pending` |
-| `GET` | `/events`, `/events/:id` | События; одно событие — с попытками |
-| `GET` | `/events/:id/attempts` | JSON-список попыток; с `Accept: text/event-stream` или `?stream=1` — SSE |
-| `GET` | `/dlq?status=pending\|all` | Dead-letter queue (по умолчанию только не-replay'нутые) |
-| `POST` | `/dlq/:id/replay` | Replay: **новая** Attempt-строка (`attempt_number=1`, `replay_of` → мёртвая попытка), история не трогается |
-| `DELETE` | `/dlq/:id` | Purge одной записи |
+| `POST` | `/endpoints` | Register a webhook URL + secret. `secret` is returned **once** at creation (masked everywhere else); auto-generated if not provided |
+| `GET` | `/endpoints`, `/endpoints/:id` | List / single endpoint (secret not exposed) |
+| `DELETE` | `/endpoints/:id` | Deactivate |
+| `POST` | `/events` | Accept event → fan-out to endpoints → attempts set to `pending` |
+| `GET` | `/events`, `/events/:id` | Events; single event includes its attempts |
+| `GET` | `/events/:id/attempts` | JSON list of attempts; with `Accept: text/event-stream` or `?stream=1` — SSE |
+| `GET` | `/dlq?status=pending\|all` | Dead-letter queue (default: only non-replayed entries) |
+| `POST` | `/dlq/:id/replay` | Replay: creates a **new** attempt row (`attempt_number=1`, `replay_of` → dead attempt), history preserved |
+| `DELETE` | `/dlq/:id` | Purge a single DLQ entry |
 | `GET` | `/metrics` | Prometheus text format |
 | `GET` | `/health` | `{"ok":true,...}` |
 
-### Примеры
+### Examples
 
 ```bash
-# 1. Endpoint (event_types необязателен = все события; поддерживается суффикс "*")
+# 1. Register an endpoint (event_types is optional = all events; wildcard suffix "*" supported)
 curl -s localhost:18080/endpoints -d '{
   "url": "https://example.com/hooks/orders",
   "secret": "test-secret-123",
@@ -69,14 +63,14 @@ curl -s localhost:18080/endpoints -d '{
 }'
 # -> 201 {"endpoint": {"id": "...", "secret": "test-secret-123", ...}}
 
-# 2. Событие (идемпотентность — заголовок или поле idempotency_key / event_id)
+# 2. Send an event (idempotency via header or idempotency_key / event_id field)
 curl -s localhost:18080/events \
   -H 'Idempotency-Key: order-42-created' \
   -d '{"type": "order.created", "payload": {"order": 42}}'
 # -> 201 {"event": {...}, "attempts": [{"status": "pending", ...}], "duplicate": false}
-# повтор с тем же ключом -> 200 {"duplicate": true, ...} без новых попыток
+# Repeat with same key -> 200 {"duplicate": true, ...} no new attempts
 
-# 3. Статус в реальном времени
+# 3. Real-time status stream
 curl -N localhost:18080/events/<event-id>/attempts -H 'Accept: text/event-stream'
 
 # 4. DLQ
@@ -84,97 +78,86 @@ curl -s localhost:18080/dlq
 curl -s -X POST localhost:18080/dlq/<dlq-id>/replay
 ```
 
-Поле `endpoint_id` в событии — точечная доставка в один endpoint; без него событие
-расходится по всем активным endpoint'ам, подписанным на этот `type` (fan-out).
+The `endpoint_id` field in an event routes delivery to a single endpoint; without it the event is fanned out to all active endpoints subscribed to that `type`.
 
-### Формат доставки и подпись
+### Delivery format and signature
 
-Тело — конверт `{"id", "type", "created_at", "data"}`. Заголовки:
+Body envelope: `{"id", "type", "created_at", "data"}`. Headers:
 
 ```
-X-Signature: v1=<hex hmac-sha256>   # по "{X-Timestamp}.{rawBody}" ключом secret
+X-Signature: v1=<hex hmac-sha256>   # over "{X-Timestamp}.{rawBody}" with the endpoint secret
 X-Timestamp: 1700000000
 X-Event-Id / X-Event-Type / X-Attempt-Id / X-Attempt-Number
 ```
 
-Проверка на стороне получателя (PHP):
+Receiver-side verification (PHP):
 
 ```php
 $expected = 'v1=' . hash_hmac('sha256', $_SERVER['HTTP_X_TIMESTAMP'] . '.' . file_get_contents('php://input'), $secret);
 hash_equals($expected, $_SERVER['HTTP_X_SIGNATURE']);
 ```
 
-## Доставка: retry, DLQ, состояние
+## Delivery: retry, DLQ, state machine
 
 ```
 pending → in_flight → delivered
-                      ↘ failed → retry_scheduled (новая Attempt-строка) → in_flight → ...
-                      ↘ failed → dlq (терминально, после MAX_ATTEMPTS)
+                      ↘ failed → retry_scheduled (new attempt row) → in_flight → ...
+                      ↘ failed → dlq (terminal, after MAX_ATTEMPTS)
 ```
 
-| Попытка после failure | Задержка (по умолчанию) |
+| Attempt after failure | Default delay |
 |---|---|
-| 1 | 5 сек |
-| 2 | 5 мин |
-| 3 | 30 мин |
-| 4 | 2 часа |
-| 5 | 5 часов |
-| 6 | 10 часов |
+| 1 | 5 s |
+| 2 | 5 min |
+| 3 | 30 min |
+| 4 | 2 h |
+| 5 | 5 h |
+| 6 | 10 h |
 
-7 попыток суммарно (`MAX_ATTEMPTS=7`, расписание — `RETRY_SCHEDULE`), джиттер ±20%.
-Успех = HTTP 2xx; редиректы не фолловятся. Каждая попытка — отдельная строка в `attempts`
-с `response_code`/`latency_ms`/`error`, поэтому история полна, а DLQ ссылается на последнюю.
+7 attempts total (`MAX_ATTEMPTS=7`, schedule configurable via `RETRY_SCHEDULE`), jitter ±20%.
+Success = HTTP 2xx; redirects are not followed. Each attempt is a separate row in `attempts` with `response_code`/`latency_ms`/`error`, so history is complete and DLQ references the last attempt.
 
-Гарантия — **at-least-once**: упавший посреди доставки воркер оставляет `in_flight`,
-через `STALE_CLAIM_SEC` (120с) попытка возвращается в `pending`. Получатель дедупит по `X-Event-Id`.
+Guarantee: **at-least-once**. A worker that crashes mid-delivery leaves the row `in_flight`; after `STALE_CLAIM_SEC` (120 s) the attempt is reclaimed to `pending`. Receivers deduplicate via `X-Event-Id`.
 
-## Конфигурация (env)
+## Configuration (env)
 
-См. `.env.example`. Ключевые: `DATABASE_URL`/`DB_DSN`, `API_KEY` (Bearer, пусто = без auth),
-`RETRY_SCHEDULE`, `MAX_ATTEMPTS`, `JITTER_PERCENT`, `MAX_PAYLOAD_BYTES` (256 KiB),
-`REQUEST_TIMEOUT_SEC`, `ALLOW_PRIVATE_URLS=1` (**только локально**, см. ниже).
+See `.env.example`. Key variables: `DATABASE_URL`/`DB_DSN`, `API_KEY` (Bearer, empty = no auth), `RETRY_SCHEDULE`, `MAX_ATTEMPTS`, `JITTER_PERCENT`, `MAX_PAYLOAD_BYTES` (256 KiB), `REQUEST_TIMEOUT_SEC`, `ALLOW_PRIVATE_URLS=1` (**development only**, see Security).
 
-Масштаб воркеров: `docker compose up -d --scale worker=3` — клейм через
-`FOR UPDATE SKIP LOCKED` безопасен между процессами.
+Worker scaling: `docker compose up -d --scale worker=3` — claims via `FOR UPDATE SKIP LOCKED` are safe across concurrent processes.
 
-## Безопасность
+## Security
 
-- **SSRF-guard:** доставка (и регистрация IP-литералов) на private/loopback/link-local
-  адреса запрещена по умолчанию, включая `169.254.169.254` (cloud metadata) и IPv6 ULA/link-local.
-  `ALLOW_PRIVATE_URLS=1` — только для локальной разработки.
-- **Auth:** если задан `API_KEY`, все роуты кроме `/health` и `/` требуют `Authorization: Bearer …`.
-- **Лимиты:** размер payload, таймаут доставки, per-endpoint `rate_limit` (стартов доставок/мин).
-- **Известное ограничение MVP:** secret хранится открытым текстом — он нужен воркеру для подписи.
-  В проде: шифрование at-rest/KMS. После создания секрет API больше не отдаёт.
+- **SSRF guard:** delivery (and registration of IP literals) to private/loopback/link-local addresses is blocked by default, including `169.254.169.254` (cloud metadata) and IPv6 ULA/link-local. `ALLOW_PRIVATE_URLS=1` is for local development only.
+- **Auth:** if `API_KEY` is set, all routes except `/health` and `/` require `Authorization: Bearer …`.
+- **Limits:** payload size, delivery timeout, per-endpoint `rate_limit` (delivery starts per minute).
+- **Known MVP limitation:** the secret is stored in plaintext — the worker needs it for signing. In production: encrypt at-rest or use KMS. The secret is never returned by the API after creation.
 
-## Структура
+## Project structure
 
 ```
-public/index.php     фронт-контроллер (php -S / php-fpm)
+public/index.php     Front controller (php -S / php-fpm)
 worker.php           CLI: --once | --loop
-src/App.php          роутинг + хендлеры (+ SSE)
-src/Store.php        SQL: endpoints/events/attempts/dlq, клеймы SKIP LOCKED
-src/Worker.php       стейт-машина доставки одной попытки
-src/Retry.php        backoff + jitter          src/Hmac.php  подпись v1=
-src/Ssrf.php         SSRF-проверки             src/HttpClient.php  curl/streams
-src/Metrics.php      Prometheus-текст          src/Config.php, Database.php, Logger.php
-migrations/001_*.sql Postgres и SQLite варианты (выполняет Database::migrate())
-tests/               run_tests.php (unit+integration), mock_receiver.php
+src/App.php          Routing + handlers (+ SSE)
+src/Store.php        SQL: endpoints/events/attempts/dlq, SKIP LOCKED claims
+src/Worker.php       Delivery state machine (single attempt)
+src/Retry.php        Backoff + jitter        src/Hmac.php   Signature v1=
+src/Ssrf.php         SSRF checks             src/HttpClient.php  curl/streams
+src/Metrics.php      Prometheus text format  src/Config.php, Database.php, Logger.php
+migrations/001_*.sql Postgres and SQLite variants (applied by Database::migrate())
+tests/               run_tests.php (unit + integration), mock_receiver.php
 Dockerfile / docker-compose.yml
 ```
 
-## Тесты
+## Tests
 
 ```bash
 php tests/run_tests.php
 ```
 
-Unit: HMAC (известный вектор), расписание retry и границы джиттера, SSRF-списки, auth.
-Integration: настоящие `php -S` app + mock receiver + `worker --once` — доставка и проверка
-подписи, идемпотентность, retry→DLQ→replay→delivered, rate limit, `/metrics`, SSE.
-В Docker тесты гоняются так: `docker compose exec app php tests/run_tests.php` (внутри есть `pdo_sqlite`).
+**Unit:** HMAC (known test vector), retry schedule and jitter bounds, SSRF block lists, auth.  
+**Integration:** real `php -S` app + mock receiver + `worker --once` — delivery and signature verification, idempotency, retry→DLQ→replay→delivered, rate limit, `/metrics`, SSE.  
+Inside Docker: `docker compose exec app php tests/run_tests.php` (SQLite available via `pdo_sqlite`).
 
-## Что не перенесено из v2 ТЗ
+## Out of scope (v2)
 
-Multi-tenant (API key → изоляция данных) и gRPC streaming — этап v2 исходного задания,
-здесь не реализованы (auth — один общий `API_KEY`).
+Multi-tenancy (API key → data isolation) and gRPC streaming are v2 items; not implemented here (auth = single shared `API_KEY`).

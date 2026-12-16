@@ -24,11 +24,6 @@ docker compose up --build
 curl localhost:18080/health   # host port via APP_PORT (default 18080)
 ```
 
-> **Docker storage:** the daemon data-root is configured in `/etc/docker/daemon.json`
-> (`data-root`) on a separate data drive, mounted as ext4 (loop image) by a systemd
-> `.mount` unit; `docker.service` Requires that mount via a drop-in in
-> `/etc/systemd/system/docker.service.d/`. The root filesystem may have little free
-> space, so images must not go to the default `/var/lib/docker`.
 
 ### Локально, без Docker (SQLite)
 

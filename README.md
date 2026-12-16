@@ -179,5 +179,4 @@ Integration: настоящие `php -S` app + mock receiver + `worker --once` �
 ## Что не перенесено из v2 ТЗ
 
 Multi-tenant (API key → изоляция данных) и gRPC streaming — этап v2 исходного задания,
-здесь не реализованы (auth — один общий `API_KEY`). Гистограмма латентности в метриках —
-пока `sum`/`count` без бакетов.
+здесь не реализованы (auth — один общий `API_KEY`).

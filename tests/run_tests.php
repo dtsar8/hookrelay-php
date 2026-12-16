@@ -15,6 +15,7 @@ use App\App;
 use App\Config;
 use App\Database;
 use App\Hmac;
+use App\Metrics;
 use App\Retry;
 use App\Ssrf;
 use App\Store;
@@ -74,6 +75,21 @@ try {
 } catch (Throwable $e) {
     check(false, 'assertUrlAllowed accepts public IP literal', $e->getMessage());
 }
+
+// ---------------- Unit: Metrics histogram ----------------
+echo "Metrics histogram\n";
+$rendered = Metrics::render([
+    'events_total' => 3, 'attempts_by_status' => ['delivered' => 2, 'failed' => 1],
+    'delivered_total' => 2, 'failed_total' => 1, 'pending_gauge' => 0,
+    'dlq_pending' => 0, 'dlq_total' => 0, 'endpoints_active' => 1,
+    'latency_count' => 3, 'latency_sum_ms' => 30.0,
+    'latency_bucket_counts' => [0, 1, 1, 2, 2, 3, 3, 3, 3, 3, 3],
+]);
+check(str_contains($rendered, '# TYPE webhook_delivery_duration_seconds histogram')
+    && str_contains($rendered, 'webhook_delivery_duration_seconds_bucket{le="0.01"} 1')
+    && str_contains($rendered, 'webhook_delivery_duration_seconds_bucket{le="0.25"} 3')
+    && str_contains($rendered, 'webhook_delivery_duration_seconds_bucket{le="+Inf"} 3'),
+    'histogram buckets cumulative, +Inf == count');
 
 // ---------------- Unit: App auth (no HTTP server) ----------------
 echo "App auth\n";
@@ -372,6 +388,10 @@ try {
     [$status, $body] = httpRequest('GET', $base . '/metrics');
     check($status === 200 && str_contains($body, 'webhook_attempts_total{status="delivered"}')
         && str_contains($body, 'webhook_dlq_total'), 'GET /metrics exposes Prometheus series');
+    check(str_contains($body, '# TYPE webhook_delivery_duration_seconds histogram')
+        && str_contains($body, 'webhook_delivery_duration_seconds_bucket{le="0.25"}')
+        && str_contains($body, 'webhook_delivery_duration_seconds_bucket{le="+Inf"}'),
+        'GET /metrics exposes latency histogram buckets');
 
     [$status, $body, $rawHeaders] = httpRequest(
         'GET',

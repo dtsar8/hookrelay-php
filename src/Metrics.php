@@ -6,6 +6,8 @@ namespace App;
 /** Prometheus text exposition, computed from a DB snapshot at scrape time. */
 final class Metrics
 {
+    /** Histogram upper bounds in seconds (classic Prometheus default buckets). */
+    public const BUCKET_SECONDS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0];
     public static function render(array $s): string
     {
         $lines = [];
@@ -39,8 +41,14 @@ final class Metrics
         $lines[] = '# TYPE webhook_endpoints_active gauge';
         $lines[] = 'webhook_endpoints_active ' . $s['endpoints_active'];
 
-        $lines[] = '# HELP webhook_delivery_duration_seconds Delivery latency (sum/count; buckets are a TODO)';
-        $lines[] = '# TYPE webhook_delivery_duration_seconds summary';
+        $lines[] = '# HELP webhook_delivery_duration_seconds Delivery latency histogram';
+        $lines[] = '# TYPE webhook_delivery_duration_seconds histogram';
+        $bucketCounts = $s['latency_bucket_counts'] ?? [];
+        foreach (self::BUCKET_SECONDS as $i => $bound) {
+            $le = rtrim(rtrim(number_format($bound, 3, '.', ''), '0'), '.');
+            $lines[] = sprintf('webhook_delivery_duration_seconds_bucket{le="%s"} %d', $le, $bucketCounts[$i] ?? 0);
+        }
+        $lines[] = sprintf('webhook_delivery_duration_seconds_bucket{le="+Inf"} %d', $s['latency_count']);
         $lines[] = 'webhook_delivery_duration_seconds_sum ' . round($s['latency_sum_ms'] / 1000, 6);
         $lines[] = 'webhook_delivery_duration_seconds_count ' . $s['latency_count'];
 

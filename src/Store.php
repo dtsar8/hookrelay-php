@@ -534,9 +534,20 @@ final class Store
         foreach ($stmt->fetchAll() as $r) {
             $byStatus[$r['status']] = (int)$r['c'];
         }
+        // One aggregate pass: total/sum plus cumulative histogram buckets
+        // (index i corresponds to Metrics::BUCKET_SECONDS[i]).
+        $bucketSelect = '';
+        foreach (Metrics::BUCKET_SECONDS as $i => $seconds) {
+            $ms = (int)round($seconds * 1000);
+            $bucketSelect .= ", COALESCE(SUM(CASE WHEN latency_ms <= {$ms} THEN 1 ELSE 0 END),0) AS b{$i}";
+        }
         $latency = $pdo->query(
-            'SELECT COUNT(latency_ms) AS c, COALESCE(SUM(latency_ms),0) AS s FROM attempts WHERE latency_ms IS NOT NULL',
+            "SELECT COUNT(latency_ms) AS c, COALESCE(SUM(latency_ms),0) AS s{$bucketSelect} FROM attempts WHERE latency_ms IS NOT NULL",
         )->fetch();
+        $bucketCounts = [];
+        foreach (Metrics::BUCKET_SECONDS as $i => $seconds) {
+            $bucketCounts[] = (int)($latency["b{$i}"] ?? 0);
+        }
         return [
             'events_total' => $count('SELECT COUNT(*) AS c FROM events'),
             'attempts_by_status' => $byStatus,
@@ -548,6 +559,7 @@ final class Store
             'endpoints_active' => $count('SELECT COUNT(*) AS c FROM endpoints WHERE active = 1'),
             'latency_count' => (int)($latency['c'] ?? 0),
             'latency_sum_ms' => (float)($latency['s'] ?? 0),
+            'latency_bucket_counts' => $bucketCounts,
         ];
     }
 }

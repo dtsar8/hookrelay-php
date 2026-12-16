@@ -22,7 +22,7 @@ services:
       API_KEY: ${API_KEY:-}
       ALLOW_PRIVATE_URLS: ${ALLOW_PRIVATE_URLS:-0}
     ports:
-      # Host port 8080 is taken on this machine by another stack; override with APP_PORT.
+      # Host port is configurable via APP_PORT (default 18080).
       - "${APP_PORT:-18080}:8080"
     depends_on:
       db:

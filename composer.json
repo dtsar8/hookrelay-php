@@ -1,5 +1,5 @@
 {
-    "name": "d888/rusthook-php",
+    "name": "rusthook/rusthook-php",
     "description": "Self-hosted webhook delivery service. One PHP app + Postgres. Retries, DLQ, HMAC signatures, real-time status.",
     "type": "project",
     "require": {

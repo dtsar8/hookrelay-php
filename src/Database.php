@@ -57,7 +57,7 @@ final class Database
         }
     }
 
-    /** @return string[] statements without trailing semicolons (our SQL has no ';' inside literals) */
+    /** @return string[] statements without trailing semicolons (migration SQL has no ';' inside literals) */
     public static function splitStatements(string $sql): array
     {
         // Strip comments first: a ';' inside a comment must not split a statement.

@@ -21,14 +21,14 @@ PHP-реализация того же техзадания, что и Rust-ва
 
 ```bash
 docker compose up --build
-curl localhost:18080/health   # host port via APP_PORT (default 18080; 8080 is occupied on this machine)
+curl localhost:18080/health   # host port via APP_PORT (default 18080)
 ```
 
-> **This host:** Docker's data-root lives on the DATA drive
-> (`/media/d888/DATA/docker-engine/ext4-mnt`, an ext4 loop image mounted by
-> `media-d888-DATA-docker\x2dengine-ext4\x2dmnt.mount`; `docker.service` Requires it via
-> `/etc/systemd/system/docker.service.d/10-after-docker-data-mount.conf`).
-> Root `/` has ~100 MB free, so images must not go to `/var/lib/docker`.
+> **Docker storage:** the daemon data-root is configured in `/etc/docker/daemon.json`
+> (`data-root`) on a separate data drive, mounted as ext4 (loop image) by a systemd
+> `.mount` unit; `docker.service` Requires that mount via a drop-in in
+> `/etc/systemd/system/docker.service.d/`. The root filesystem may have little free
+> space, so images must not go to the default `/var/lib/docker`.
 
 ### Локально, без Docker (SQLite)
 

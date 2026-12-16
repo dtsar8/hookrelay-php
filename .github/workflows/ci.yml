@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: pdo, sqlite3, pdo_sqlite, pdo_pgsql, openssl, curl
+
+      - name: Unit + integration tests (SQLite, no external Postgres needed)
+        run: php tests/run_tests.php
+
+      - name: Docker compose smoke (build, boot, /health)
+        run: |
+          docker compose up -d --build
+          ok=""
+          for i in $(seq 1 30); do
+            if curl -fs http://127.0.0.1:${APP_PORT:-18080}/health; then ok=1; break; fi
+            sleep 2
+          done
+          if [ -z "$ok" ]; then
+            echo "--- app/worker logs ---"
+            docker compose logs app worker || true
+            docker compose down -v || true
+            exit 1
+          fi
+          docker compose down -v

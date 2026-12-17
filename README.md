@@ -23,6 +23,13 @@ docker compose up --build
 curl localhost:18080/health   # host port via APP_PORT (default 18080)
 ```
 
+> **Docker quirks:**
+> - SSRF bypass env var is **`ALLOW_PRIVATE_URLS=1`** (other impls use `ALLOW_PRIVATE_ENDPOINTS=1`).
+> - `POST /endpoints` returns `{"endpoint": {"id": ...}}` — other impls return a flat `{"id": ...}`.
+> - Idempotent replay returns `{"duplicate": true}` — other impls return the original event object.
+> - Delivery attempts are under key `"attempts"` — other impls use `"deliveries"`.
+> - See [impl-quirks.md](https://github.com/dtsar8/hookrelay/blob/main/docs/impl-quirks.md) for the full cross-impl reference.
+
 ### Local, without Docker (SQLite)
 
 Requires PHP >= 8.2 and `pdo_sqlite` (or `pdo_pgsql` + `DB_DSN`/`DATABASE_URL`).
